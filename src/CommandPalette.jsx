@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { FileText, History, Layers, Search } from "lucide-react";
+import { FileText, History, Layers, Search, Star } from "lucide-react";
 import BrandIcon from "./BrandIcon";
 import Dialog from "./Dialog";
 import { hasKeyboard } from "./utils/keys";
@@ -186,6 +186,7 @@ export default function CommandPalette({
   sendTools,
   templates,
   history,
+  saved,
   apps,
   recipes,
   onSend,
@@ -214,6 +215,13 @@ export default function CommandPalette({
     const recent = history.map((item) => ({
       id: `recent-${item.id}`,
       icon: History,
+      label: item.text,
+      keywords: [item.text],
+      run: () => onReuse(item),
+    }));
+    const keep = saved.map((item) => ({
+      id: `saved-${item.id}`,
+      icon: Star,
       label: item.text,
       keywords: [item.text],
       run: () => onReuse(item),
@@ -253,6 +261,11 @@ export default function CommandPalette({
           items: filterGroup(recent, query, empty ? 3 : 4),
         },
         {
+          id: "saved",
+          title: "Saved prompts",
+          items: filterGroup(keep, query, empty ? 3 : 4),
+        },
+        {
           id: "templates",
           title: "Templates",
           items: empty ? [] : filterGroup(tpl, query, 4),
@@ -274,6 +287,7 @@ export default function CommandPalette({
     sendTools,
     templates,
     history,
+    saved,
     apps,
     recipes,
     onSend,

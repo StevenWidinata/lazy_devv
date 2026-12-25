@@ -1,10 +1,14 @@
 import { useState } from "react";
-import { Plus, X } from "lucide-react";
+import { Pencil, Plus, X } from "lucide-react";
 import BrandIcon from "./BrandIcon";
-import { isHttpUrl } from "./utils/prompt";
+import { PROMPT_TOKEN, isValidToolAddress } from "./utils/customTools";
 
-export default function CustomTools({ custom, onAdd, onRemove }) {
-  const [form, setForm] = useState({ name: "", url: "" });
+const EMPTY = { name: "", url: "" };
+
+// `custom` holds hydrated tools; their address is urlTemplate or url.
+export default function CustomTools({ custom, onSave, onRemove }) {
+  const [form, setForm] = useState(EMPTY);
+  const [editingId, setEditingId] = useState(null);
   const [error, setError] = useState(null);
 
   function fail(field, text) {
@@ -12,16 +16,28 @@ export default function CustomTools({ custom, onAdd, onRemove }) {
     document.getElementById(`custom-${field}`)?.focus();
   }
 
+  function reset() {
+    setForm(EMPTY);
+    setEditingId(null);
+    setError(null);
+  }
+
   function submit(event) {
     event.preventDefault();
     const name = form.name.trim();
-    const url = form.url.trim();
+    const address = form.url.trim();
     if (!name) return fail("name", "Give the tool a name");
-    if (!isHttpUrl(url))
+    if (!isValidToolAddress(address))
       return fail("url", "Use a full address that starts with https://");
-    onAdd({ name, url });
-    setForm({ name: "", url: "" });
+    onSave({ id: editingId, name, address });
+    reset();
+  }
+
+  function edit(tool) {
+    setForm({ name: tool.name, url: tool.urlTemplate || tool.url });
+    setEditingId(tool.id);
     setError(null);
+    window.setTimeout(() => document.getElementById("custom-name")?.focus(), 0);
   }
 
   const field = (key) => ({
@@ -30,12 +46,20 @@ export default function CustomTools({ custom, onAdd, onRemove }) {
     value: form[key],
     autoComplete: "off",
     "aria-invalid": error?.field === key || undefined,
-    "aria-describedby": error?.field === key ? "custom-error" : undefined,
+    "aria-describedby":
+      [
+        key === "url" && "custom-url-help",
+        error?.field === key && "custom-error",
+      ]
+        .filter(Boolean)
+        .join(" ") || undefined,
     onChange: (e) => {
       setForm({ ...form, [key]: e.target.value });
       if (error?.field === key) setError(null);
     },
   });
+
+  const fills = form.url.includes(PROMPT_TOKEN);
 
   return (
     <section aria-labelledby="custom-title" className="card p-4 sm:p-6">
@@ -43,25 +67,40 @@ export default function CustomTools({ custom, onAdd, onRemove }) {
         Your own AI tools
       </h2>
       <p className="mt-1 text-sm text-fg-2">
-        Added tools appear under Copy, then paste
+        They appear in Send to and in search
       </p>
       {custom.length > 0 && (
         <ul className="mt-4 grid grid-cols-1 gap-1">
           {custom.map((tool) => (
-            <li key={tool.id} className="flex items-center gap-3 pl-2">
+            <li
+              key={tool.id}
+              className={`flex items-center gap-3 rounded-lg pl-2 ${editingId === tool.id ? "bg-raised" : ""}`}
+            >
               <BrandIcon tool={tool} />
-              <span className="min-w-0 flex-1">
+              <span className="min-w-0 flex-1 py-1">
                 <span className="block truncate text-sm font-medium">
                   {tool.name}
                 </span>
                 <span className="block truncate text-xs text-fg-3">
-                  {tool.url}
+                  {tool.promptUrl ? "Prompt filled in" : "Copy, then paste"},{" "}
+                  {tool.urlTemplate || tool.url}
                 </span>
               </span>
               <button
                 type="button"
+                aria-label={`Edit ${tool.name}`}
+                onClick={() => edit(tool)}
+                className="btn btn-ghost icon-btn"
+              >
+                <Pencil size={16} strokeWidth={1.5} aria-hidden="true" />
+              </button>
+              <button
+                type="button"
                 aria-label={`Remove ${tool.name}`}
-                onClick={() => onRemove(tool)}
+                onClick={() => {
+                  if (editingId === tool.id) reset();
+                  onRemove(tool);
+                }}
                 className="btn btn-ghost icon-btn"
               >
                 <X size={16} strokeWidth={1.5} aria-hidden="true" />
@@ -80,6 +119,7 @@ export default function CustomTools({ custom, onAdd, onRemove }) {
           </label>
           <input
             {...field("name")}
+            maxLength={40}
             className="control h-10 w-full"
             placeholder="Meta AI…"
           />
@@ -96,19 +136,43 @@ export default function CustomTools({ custom, onAdd, onRemove }) {
             type="url"
             inputMode="url"
             spellCheck={false}
-            className="control h-10 w-full"
-            placeholder="https://example.com…"
+            className="control h-10 w-full font-mono text-sm"
+            placeholder="https://example.com/?q={prompt}…"
           />
+          <p id="custom-url-help" className="mt-2 text-xs leading-5 text-fg-3">
+            {fills ? (
+              "Your prompt goes where {prompt} is, so the site opens with it filled in"
+            ) : (
+              <>
+                Put <code className="font-mono text-fg-2">{PROMPT_TOKEN}</code>{" "}
+                where the site expects your text and it opens with the prompt
+                filled in. Without it, the prompt is copied for you to paste
+              </>
+            )}
+          </p>
         </div>
         {error && (
           <p id="custom-error" role="alert" className="text-sm text-negative">
             {error.text}
           </p>
         )}
-        <button type="submit" className="btn btn-secondary justify-self-start">
-          <Plus size={16} strokeWidth={1.5} aria-hidden="true" />
-          Add tool
-        </button>
+        <div className="flex gap-2">
+          <button type="submit" className="btn btn-secondary">
+            {editingId ? (
+              "Save changes"
+            ) : (
+              <>
+                <Plus size={16} strokeWidth={1.5} aria-hidden="true" />
+                Add tool
+              </>
+            )}
+          </button>
+          {editingId && (
+            <button type="button" className="btn btn-ghost" onClick={reset}>
+              Cancel
+            </button>
+          )}
+        </div>
       </form>
     </section>
   );

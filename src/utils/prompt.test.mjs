@@ -157,4 +157,57 @@ import { applyOrder, initialOrder, moveWithinGroup } from "./toolPrefs.js";
   const { historyEntry } = await import("./launcher.js");
   assert.equal(typeof historyEntry("hi").createdAt, "number");
 }
+{
+  const { hydrateCustomTool, isValidToolAddress, storableTool } =
+    await import("./customTools.js");
+  const { getLaunchUrl } = await import("./prompt.js");
+  assert.equal(isValidToolAddress("https://x.test/?q={prompt}"), true);
+  assert.equal(isValidToolAddress("javascript:alert({prompt})"), false);
+  assert.equal(isValidToolAddress("not a url"), false);
+
+  const deep = hydrateCustomTool({
+    id: "c1",
+    name: "Bing",
+    urlTemplate: "https://www.bing.com/search?q={prompt}",
+  });
+  assert.equal(deep.url, "https://www.bing.com");
+  assert.equal(
+    getLaunchUrl(deep, "a b&c"),
+    "https://www.bing.com/search?q=a%20b%26c",
+  );
+  assert.deepEqual(storableTool(deep), {
+    id: "c1",
+    name: "Bing",
+    icon: undefined,
+    urlTemplate: "https://www.bing.com/search?q={prompt}",
+  });
+
+  // Tools saved by older versions only have url.
+  const plain = hydrateCustomTool({
+    id: "c2",
+    name: "X",
+    url: "https://x.test",
+  });
+  assert.equal(plain.promptUrl, undefined);
+  assert.equal(plain.category, "Custom");
+  assert.equal(
+    hydrateCustomTool({ id: "c3", name: "Bad", url: "ftp://x" }),
+    null,
+  );
+}
+{
+  const { filterPrompts, findSaved } = await import("./library.js");
+  const list = [
+    { text: "Explain React hooks" },
+    { text: "Debug this Python error" },
+  ];
+  assert.deepEqual(filterPrompts(list, "react HOOKS"), [list[0]]);
+  assert.deepEqual(filterPrompts(list, "  "), list);
+  assert.deepEqual(filterPrompts(list, "python react"), []);
+  const saved = [{ text: "hi", templateId: "debug" }, { text: "hi" }];
+  assert.equal(findSaved(saved, " hi ", "debug"), saved[0]);
+  assert.equal(findSaved(saved, "hi"), saved[1]);
+  assert.equal(findSaved(saved, "hi", "other"), undefined);
+}
 console.log("palette + ordering + history: ok");
+console.log("custom tools + library: ok");

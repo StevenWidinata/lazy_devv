@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Check, Copy, Pencil, Plus, Trash2, X } from "lucide-react";
+import { Check, Copy, Pencil, Plus, Star, Trash2, X } from "lucide-react";
 import { hasKeyboard } from "./utils/keys";
 import { humanizeVariable, templateVariables } from "./utils/prompt";
 
@@ -77,6 +77,8 @@ export default function PromptComposer({
   onDeleteTemplate,
   onAddEnhancer,
   onRemoveEnhancer,
+  isSaved,
+  onToggleSave,
 }) {
   const [addingAddOn, setAddingAddOn] = useState(false);
   // Only show the final prompt when it differs from what was typed.
@@ -270,6 +272,24 @@ export default function PromptComposer({
         >
           <Copy size={16} strokeWidth={1.5} aria-hidden="true" />
           Copy
+        </button>
+        <button
+          type="button"
+          className={`btn btn-ghost ${isSaved ? "text-accent-text hover:text-accent-text" : ""}`}
+          onClick={onToggleSave}
+          disabled={!prompt.trim()}
+          aria-pressed={isSaved}
+          title={
+            isSaved ? "Remove from saved prompts" : "Keep this prompt in Saved"
+          }
+        >
+          <Star
+            size={16}
+            strokeWidth={1.5}
+            aria-hidden="true"
+            className={isSaved ? "fill-current" : ""}
+          />
+          {isSaved ? "Saved" : "Save"}
         </button>
         <button
           type="button"

@@ -19,7 +19,7 @@ import CustomTools from "./CustomTools";
 import MobileDock from "./MobileDock";
 import PromptComposer from "./PromptComposer";
 import QueueBar from "./QueueBar";
-import RecentPrompts from "./RecentPrompts";
+import PromptLibrary from "./PromptLibrary";
 import RecipePacks from "./RecipePacks";
 import SendPanel from "./SendPanel";
 import ShortcutsDialog from "./ShortcutsDialog";
@@ -30,8 +30,15 @@ import { enhancers, promptTemplates } from "./data/promptTemplates";
 import { recipes } from "./data/recipes";
 import { validateCatalog } from "./utils/catalog";
 import { historyEntry, prepareLaunch } from "./utils/launcher";
-import { appendEnhancers, ensureInputSlot, fillTemplate } from "./utils/prompt";
+import {
+  appendEnhancers,
+  ensureInputSlot,
+  fillTemplate,
+  templateVariables,
+} from "./utils/prompt";
+import { hydrateCustomTool, storableTool } from "./utils/customTools";
 import { hasKeyboard, isTyping, modKey } from "./utils/keys";
+import { MAX_SAVED, findSaved } from "./utils/library";
 import { getStoredValue, setStoredValue } from "./utils/storage";
 import { applyOrder, initialOrder, moveWithinGroup } from "./utils/toolPrefs";
 
@@ -97,7 +104,22 @@ export default function App() {
       typeof x === "string" ? historyEntry(x) : x,
     ),
   );
-  const [custom, setCustom] = useState(() => getStoredValue("tools", []));
+  const [custom, setCustom] = useState(() =>
+    (Array.isArray(getStoredValue("tools", []))
+      ? getStoredValue("tools", [])
+      : []
+    )
+      .map((stored) => stored && hydrateCustomTool(stored))
+      .filter(Boolean),
+  );
+  const [saved, setSaved] = useState(() => {
+    const list = getStoredValue("savedPrompts", []);
+    return Array.isArray(list)
+      ? list.filter(
+          (x) => x && typeof x.id === "string" && typeof x.text === "string",
+        )
+      : [];
+  });
   const [notice, setNoticeState] = useState(null);
   const [theme, setTheme] = useState(() =>
     document.documentElement.classList.contains("theme-light")
@@ -156,7 +178,8 @@ export default function App() {
   useEffect(() => {
     setStoredValue("favorites", favorites);
     setStoredValue("history", history);
-    setStoredValue("tools", custom);
+    setStoredValue("tools", custom.map(storableTool));
+    setStoredValue("savedPrompts", saved);
     setStoredValue("aiOrder", order);
     setStoredValue("aiHidden", hidden);
     setStoredValue("aiDefault", defaultId);
@@ -178,6 +201,7 @@ export default function App() {
     defaultId,
     customTemplates,
     customEnhancers,
+    saved,
   ]);
 
   useEffect(() => {
@@ -342,11 +366,58 @@ export default function App() {
     }, 0);
   }
 
+  // Saved prompts can carry their template, field values and add-ons.
   function reusePrompt(item) {
+    const savedTemplate =
+      item.templateId && allTemplates.find((t) => t.id === item.templateId);
     setPrompt(item.text);
-    setTemplate(null);
-    setExtras([]);
+    setTemplate(savedTemplate || null);
+    if (savedTemplate && item.vars)
+      setVars((all) => ({ ...all, ...item.vars }));
+    setExtras(
+      Array.isArray(item.extras)
+        ? item.extras.filter((x) => allEnhancers.includes(x))
+        : [],
+    );
     focusPrompt();
+  }
+
+  const currentSaved = findSaved(saved, prompt, template?.id || null);
+
+  function removeSaved(item, message = "Removed from saved") {
+    const index = saved.findIndex((x) => x.id === item.id);
+    setSaved((all) => all.filter((x) => x.id !== item.id));
+    notify(message, {
+      label: "Undo",
+      run: () =>
+        setSaved((all) => {
+          const next = [...all];
+          next.splice(index, 0, item);
+          return next;
+        }),
+    });
+  }
+
+  function addSaved(entry) {
+    setSaved((all) => [entry, ...all].slice(0, MAX_SAVED));
+    notify("Saved to your prompts");
+  }
+
+  function toggleSaveCurrent() {
+    if (currentSaved) return removeSaved(currentSaved);
+    const fields = template ? templateVariables(template.template) : [];
+    addSaved({
+      ...historyEntry(prompt.trim()),
+      templateId: template?.id,
+      vars: Object.fromEntries(fields.map((name) => [name, vars[name] || ""])),
+      extras,
+    });
+  }
+
+  function starRecent(item) {
+    const existing = findSaved(saved, item.text);
+    if (existing) removeSaved(existing);
+    else addSaved(historyEntry(item.text));
   }
 
   function chooseTemplate(next) {
@@ -558,25 +629,35 @@ export default function App() {
     },
   ].filter(Boolean);
 
-  function addTool({ name, url }) {
-    setCustom((all) => [
-      ...all,
-      {
-        id: `custom-${Date.now()}`,
-        name,
-        url,
-        category: "Custom",
-        icon: name.slice(0, 2).toUpperCase(),
-      },
-    ]);
-    notify(`${name} added to Send to`);
+  function saveTool({ id, name, address }) {
+    const tool = hydrateCustomTool({
+      id: id || `custom-${Date.now()}`,
+      name,
+      icon: name.slice(0, 2).toUpperCase(),
+      url: address,
+    });
+    if (!tool) return;
+    setCustom((all) =>
+      id ? all.map((x) => (x.id === id ? tool : x)) : [...all, tool],
+    );
+    notify(
+      id
+        ? `${name} updated`
+        : `${name} added to Send to, ${tool.promptUrl ? "with your prompt filled in" : "as copy, then paste"}`,
+    );
   }
 
   function removeTool(tool) {
+    const index = custom.findIndex((x) => x.id === tool.id);
     setCustom((all) => all.filter((x) => x.id !== tool.id));
     notify(`${tool.name} removed`, {
       label: "Undo",
-      run: () => setCustom((all) => [...all, tool]),
+      run: () =>
+        setCustom((all) => {
+          const next = [...all];
+          next.splice(index, 0, tool);
+          return next;
+        }),
     });
   }
 
@@ -684,6 +765,8 @@ export default function App() {
             onDeleteTemplate={deleteTemplate}
             onAddEnhancer={addEnhancer}
             onRemoveEnhancer={removeEnhancer}
+            isSaved={Boolean(currentSaved)}
+            onToggleSave={toggleSaveCurrent}
           />
           <SendPanel
             ref={sendRef}
@@ -700,10 +783,17 @@ export default function App() {
             onStartQueue={startQueue}
           />
           <div className="lg:col-start-1 lg:row-start-2">
-            <RecentPrompts
+            <PromptLibrary
               history={history}
+              saved={saved}
+              templates={allTemplates}
+              isStarred={(item) => Boolean(findSaved(saved, item.text))}
               onUse={reusePrompt}
-              onDelete={deletePrompt}
+              onStarRecent={starRecent}
+              onDeleteRecent={deletePrompt}
+              onDeleteSaved={(item) =>
+                removeSaved(item, "Saved prompt deleted")
+              }
             />
           </div>
         </div>
@@ -724,7 +814,11 @@ export default function App() {
         />
 
         <div className="mt-12 max-w-xl pb-12">
-          <CustomTools custom={custom} onAdd={addTool} onRemove={removeTool} />
+          <CustomTools
+            custom={custom}
+            onSave={saveTool}
+            onRemove={removeTool}
+          />
         </div>
       </main>
 
@@ -747,6 +841,7 @@ export default function App() {
         sendTools={promptTools}
         templates={allTemplates}
         history={history}
+        saved={saved}
         apps={apps}
         recipes={recipes}
         onSend={send}
