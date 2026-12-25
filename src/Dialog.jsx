@@ -14,6 +14,10 @@ export default function Dialog({
   children,
 }) {
   const ref = useRef(null);
+  // The native close event arrives a moment after close() is called. By then
+  // another dialog may be open, so only report it while this one should be.
+  const openRef = useRef(open);
+  openRef.current = open;
 
   useEffect(() => {
     const node = ref.current;
@@ -27,7 +31,9 @@ export default function Dialog({
       ref={ref}
       aria-label={ariaLabel}
       aria-labelledby={!ariaLabel && title ? "dialog-title" : undefined}
-      onClose={onClose}
+      onClose={() => {
+        if (openRef.current) onClose();
+      }}
       onCancel={(event) => {
         event.preventDefault();
         onClose();

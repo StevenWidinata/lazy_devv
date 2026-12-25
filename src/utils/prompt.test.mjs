@@ -279,3 +279,82 @@ console.log("backup + share: ok");
   assert.match(csp, /script-src 'self';/);
 }
 console.log("csp: ok");
+{
+  const {
+    loadHistory,
+    loadSaved,
+    loadStrings,
+    loadTemplates,
+    loadTools,
+    loadEnhancers,
+    loadText,
+  } = await import("./stored.js");
+  const { hydrateCustomTool } = await import("./customTools.js");
+  // Junk from a bad backup or hand edit must never throw or survive.
+  for (const junk of [null, 5, "x", {}, [1, null, "", {}, []]]) {
+    assert.doesNotThrow(() => {
+      loadHistory(junk);
+      loadSaved(junk);
+      loadStrings(junk);
+      loadTemplates(junk);
+      loadTools(junk);
+    });
+  }
+  assert.deepEqual(loadStrings(["a", "a", 3, "", "b"]), ["a", "b"]);
+  const history = loadHistory([
+    "old string",
+    { id: "1", text: "hi" },
+    { text: 3 },
+  ]);
+  assert.equal(history.length, 2);
+  assert.equal(history[0].text, "old string");
+  assert.equal(history[1].createdAt, 0);
+  const saved = loadSaved([
+    {
+      id: "s",
+      text: "t",
+      templateId: "debug",
+      vars: { a: "1", b: 2 },
+      extras: ["x", 1],
+    },
+    { id: "s", text: "dupe id" },
+  ]);
+  assert.deepEqual(saved, [
+    {
+      id: "s",
+      text: "t",
+      createdAt: 0,
+      templateId: "debug",
+      vars: { a: "1" },
+      extras: ["x"],
+    },
+  ]);
+  // Custom entries can't take over built-in ids.
+  assert.equal(
+    loadTemplates([{ id: "debug", title: "x", template: "y" }], ["debug"])
+      .length,
+    0,
+  );
+  assert.equal(
+    loadTools(
+      [{ id: "chatgpt", name: "x", url: "https://x.test" }],
+      ["chatgpt"],
+    ).length,
+    0,
+  );
+  assert.deepEqual(
+    loadEnhancers(["Keep it concise.", "Mine"], ["Keep it concise."]),
+    ["Mine"],
+  );
+  assert.equal(loadText(4, "chatgpt"), "chatgpt");
+  // {prompt} in the host name no longer throws while working out the home page.
+  assert.equal(
+    hydrateCustomTool({
+      id: "c",
+      name: "n",
+      url: "https://{prompt}.example.com",
+    }).url,
+    "https://x.example.com",
+  );
+}
+console.log("stored data loaders: ok");

@@ -50,28 +50,31 @@ import { hydrateCustomTool, storableTool } from "./utils/customTools";
 import { hasKeyboard, isTyping, modKey } from "./utils/keys";
 import { MAX_SAVED, findSaved } from "./utils/library";
 import { getStoredValue, setStoredValue } from "./utils/storage";
+import {
+  loadEnhancers,
+  loadHistory,
+  loadSaved,
+  loadStrings,
+  loadTemplates,
+  loadText,
+  loadTools,
+} from "./utils/stored";
 import { applyOrder, initialOrder, moveWithinGroup } from "./utils/toolPrefs";
 
 // Catch broken catalog edits during development, once, not on every render.
 if (import.meta.env.DEV) validateCatalog(defaultTools, recipes);
 
 const DEFAULT_AI = "chatgpt";
-// Saved data can be edited by hand or come from an older version; keep only
-// entries with the expected shape.
-const validTemplates = (list) =>
-  Array.isArray(list)
-    ? list.filter(
-        (t) =>
-          t &&
-          typeof t.id === "string" &&
-          typeof t.title === "string" &&
-          typeof t.template === "string",
-      )
-    : [];
-const validStrings = (list) =>
-  Array.isArray(list) ? list.filter((x) => typeof x === "string" && x) : [];
 const isPromptTool = (tool) =>
   ["AI", "Search", "Code", "Image", "Custom"].includes(tool.category);
+const builtInToolIds = defaultTools.map((tool) => tool.id);
+const builtInTemplateIds = promptTemplates.map((t) => t.id);
+const seedOrder = (pins) =>
+  initialOrder(defaultTools.filter(isPromptTool), loadStrings(pins));
+const loadOrder = (value) =>
+  Array.isArray(value)
+    ? loadStrings(value)
+    : seedOrder(getStoredValue("favorites", []));
 const pinnedFirst = (list, pinned) => [
   ...list.filter((tool) => pinned.includes(tool.id)),
   ...list.filter((tool) => !pinned.includes(tool.id)),
@@ -103,43 +106,28 @@ export default function App() {
   const [template, setTemplate] = useState(null);
   const [extras, setExtras] = useState([]);
   const [vars, setVars] = useState({});
+  // Every stored value goes through a loader that drops malformed entries.
   const [customTemplates, setCustomTemplates] = useState(() =>
-    validTemplates(getStoredValue("customTemplates", [])).map((t) => ({
-      ...t,
-      category: "Custom",
-      custom: true,
-    })),
+    loadTemplates(getStoredValue("customTemplates", []), builtInTemplateIds),
   );
   const [customEnhancers, setCustomEnhancers] = useState(() =>
-    validStrings(getStoredValue("customEnhancers", [])),
+    loadEnhancers(getStoredValue("customEnhancers", []), enhancers),
   );
   const [editingTemplate, setEditingTemplate] = useState(null);
   const [picked, setPicked] = useState(null);
   const [queue, setQueue] = useState(null);
   const [favorites, setFavorites] = useState(() =>
-    getStoredValue("favorites", []),
+    loadStrings(getStoredValue("favorites", [])),
   );
   const [history, setHistory] = useState(() =>
-    getStoredValue("history", []).map((x) =>
-      typeof x === "string" ? historyEntry(x) : x,
-    ),
+    loadHistory(getStoredValue("history", [])),
   );
   const [custom, setCustom] = useState(() =>
-    (Array.isArray(getStoredValue("tools", []))
-      ? getStoredValue("tools", [])
-      : []
-    )
-      .map((stored) => stored && hydrateCustomTool(stored))
-      .filter(Boolean),
+    loadTools(getStoredValue("tools", []), builtInToolIds),
   );
-  const [saved, setSaved] = useState(() => {
-    const list = getStoredValue("savedPrompts", []);
-    return Array.isArray(list)
-      ? list.filter(
-          (x) => x && typeof x.id === "string" && typeof x.text === "string",
-        )
-      : [];
-  });
+  const [saved, setSaved] = useState(() =>
+    loadSaved(getStoredValue("savedPrompts", [])),
+  );
   const [notice, setNoticeState] = useState(null);
   const [theme, setTheme] = useState(() =>
     document.documentElement.classList.contains("theme-light")
@@ -152,17 +140,13 @@ export default function App() {
   const [dialog, setDialog] = useState(null);
   // Older versions pinned AIs instead of ordering them; pins seed the order.
   const [order, setOrder] = useState(() =>
-    getStoredValue(
-      "aiOrder",
-      initialOrder(
-        defaultTools.filter(isPromptTool),
-        getStoredValue("favorites", []),
-      ),
-    ),
+    loadOrder(getStoredValue("aiOrder", null)),
   );
-  const [hidden, setHidden] = useState(() => getStoredValue("aiHidden", []));
+  const [hidden, setHidden] = useState(() =>
+    loadStrings(getStoredValue("aiHidden", [])),
+  );
   const [defaultId, setDefaultId] = useState(() =>
-    getStoredValue("aiDefault", DEFAULT_AI),
+    loadText(getStoredValue("aiDefault", null), DEFAULT_AI),
   );
 
   const tools = [...defaultTools, ...custom];
@@ -233,6 +217,37 @@ export default function App() {
       ?.setAttribute("content", theme === "dark" ? "#141415" : "#fafafa");
   }, [theme]);
 
+  // Another tab changed something: take its version, so the next save here
+  // doesn't overwrite it with stale data.
+  useEffect(() => {
+    const onStorage = (event) => {
+      if (event.storageArea !== window.localStorage || !event.key) return;
+      let value = null;
+      try {
+        value = event.newValue === null ? null : JSON.parse(event.newValue);
+      } catch {
+        return;
+      }
+      const apply = {
+        favorites: () => setFavorites(loadStrings(value)),
+        history: () => setHistory(loadHistory(value)),
+        tools: () => setCustom(loadTools(value, builtInToolIds)),
+        savedPrompts: () => setSaved(loadSaved(value)),
+        customTemplates: () =>
+          setCustomTemplates(loadTemplates(value, builtInTemplateIds)),
+        customEnhancers: () =>
+          setCustomEnhancers(loadEnhancers(value, enhancers)),
+        aiOrder: () => setOrder(loadOrder(value)),
+        aiHidden: () => setHidden(loadStrings(value)),
+        aiDefault: () => setDefaultId(loadText(value, DEFAULT_AI)),
+        theme: () => (value === "dark" || value === "light") && setTheme(value),
+      }[event.key];
+      apply?.();
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
+
   // One listener for every shortcut; it reads fresh state through a ref.
   const latest = useRef(null);
   latest.current = { dialog, defaultTool, sendOrder, send, picked, togglePick };
@@ -243,7 +258,8 @@ export default function App() {
       const mod = e.metaKey || e.ctrlKey;
       if (mod && !e.altKey && e.key.toLowerCase() === "k") {
         e.preventDefault();
-        setDialog((d) => (d === "palette" ? null : "palette"));
+        // Toggle the palette, but never close another open window with it.
+        setDialog((d) => (d === "palette" ? null : d || "palette"));
         return;
       }
       if (dialog || e.repeat) return;
@@ -515,6 +531,9 @@ export default function App() {
   }
 
   const setVar = (name, value) => setVars((all) => ({ ...all, [name]: value }));
+  // Closes a dialog only if it is still the open one.
+  const closeDialog = (name) => () =>
+    setDialog((current) => (current === name ? null : current));
 
   function openTemplateDialog(existing = null) {
     setEditingTemplate(existing);
@@ -647,8 +666,12 @@ export default function App() {
     const link = document.createElement("a");
     link.href = URL.createObjectURL(blob);
     link.download = `lazy-dev-backup-${backup.exportedAt.slice(0, 10)}.json`;
+    // Some browsers only download from a link that is in the page, and cancel
+    // the download if its address is released right away.
+    document.body.append(link);
     link.click();
-    URL.revokeObjectURL(link.href);
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(link.href), 10000);
     notify("Backup downloaded");
   }
 
@@ -984,7 +1007,7 @@ export default function App() {
       />
       <CommandPalette
         open={dialog === "palette"}
-        onClose={() => setDialog(null)}
+        onClose={closeDialog("palette")}
         actions={actions}
         sendTools={promptTools}
         templates={allTemplates}
@@ -1000,7 +1023,7 @@ export default function App() {
       />
       <CustomizeDialog
         open={dialog === "customize"}
-        onClose={() => setDialog(null)}
+        onClose={closeDialog("customize")}
         tools={promptTools}
         hidden={hidden}
         defaultId={defaultTool?.id}
@@ -1014,13 +1037,13 @@ export default function App() {
         initial={editingTemplate}
         onSave={saveTemplate}
         onClose={() => {
-          setDialog(null);
+          closeDialog("template")();
           setEditingTemplate(null);
         }}
       />
       <ShortcutsDialog
         open={dialog === "shortcuts"}
-        onClose={() => setDialog(null)}
+        onClose={closeDialog("shortcuts")}
         defaultName={defaultTool?.name || "your default AI"}
       />
       <QueueBar

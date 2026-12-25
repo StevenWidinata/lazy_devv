@@ -16,7 +16,9 @@ export function hydrateCustomTool(stored) {
   if (!isValidToolAddress(address)) return null;
   const base = { ...stored, category: "Custom" };
   if (!address.includes(PROMPT_TOKEN)) return { ...base, url: address };
-  const home = new URL(address.split(PROMPT_TOKEN).join("")).origin;
+  // {prompt} can sit anywhere, even in the host name, so the home page is
+  // worked out with a stand-in value rather than with the token removed.
+  const home = new URL(address.split(PROMPT_TOKEN).join("x")).origin;
   return {
     ...base,
     url: home,

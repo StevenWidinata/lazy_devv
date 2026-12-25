@@ -196,6 +196,11 @@ export default function CommandPalette({
   onOpenRecipe,
 }) {
   const buildGroups = useMemo(() => {
+    // A command can always be found by its own name, not only its keywords.
+    const commands = actions.map((action) => ({
+      ...action,
+      keywords: [action.label, ...(action.keywords || [])],
+    }));
     const send = sendTools.map((tool) => ({
       id: `send-${tool.id}`,
       tool,
@@ -248,7 +253,7 @@ export default function CommandPalette({
         {
           id: "actions",
           title: "Commands",
-          items: filterGroup(actions, query, empty ? 8 : 4),
+          items: filterGroup(commands, query, empty ? 8 : 4),
         },
         {
           id: "send",
