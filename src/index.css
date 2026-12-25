@@ -78,8 +78,10 @@
     @apply rounded-[10px] border border-line bg-raised px-3 text-[15px] text-fg placeholder:text-fg-3;
     transition: border-color 150ms cubic-bezier(0.22, 1, 0.36, 1);
   }
-  .control:hover {
-    border-color: var(--line-strong);
+  @media (hover: hover) {
+    .control:hover {
+      border-color: var(--line-strong);
+    }
   }
   .control:focus {
     outline: none;
@@ -119,8 +121,10 @@
       border-color 150ms cubic-bezier(0.22, 1, 0.36, 1),
       color 150ms cubic-bezier(0.22, 1, 0.36, 1);
   }
-  .chip:hover {
-    @apply bg-raised text-fg;
+  @media (hover: hover) {
+    .chip:hover {
+      @apply bg-raised text-fg;
+    }
   }
   .chip[aria-pressed="true"] {
     @apply border-line-strong bg-raised text-fg;
@@ -133,8 +137,10 @@
       border-color 150ms cubic-bezier(0.22, 1, 0.36, 1),
       transform 120ms cubic-bezier(0.22, 1, 0.36, 1);
   }
-  .tool-row:hover {
-    @apply border-line-strong bg-raised;
+  @media (hover: hover) {
+    .tool-row:hover {
+      @apply border-line-strong bg-raised;
+    }
   }
   .tool-row:active {
     transform: scale(0.99);

@@ -1,6 +1,9 @@
 /** @type {import('tailwindcss').Config} */
 export default {
   content: ["./index.html", "./src/**/*.{js,jsx}"],
+  // Hover styles only on devices that can hover, so a tapped row on a phone
+  // doesn't stay highlighted.
+  future: { hoverOnlyWhenSupported: true },
   theme: {
     extend: {
       colors: {
