@@ -1,3 +1,4 @@
+// {input} is the prompt box. Any other {name} becomes a small field to fill in.
 export const promptTemplates = [
   {
     id: "explain",
@@ -18,7 +19,7 @@ export const promptTemplates = [
     title: "Write tests",
     category: "Code",
     template:
-      "Write focused tests for this. Cover happy path and important edge cases:\n\n{input}",
+      "Write focused tests using {framework}. Cover happy path and important edge cases:\n\n{input}",
   },
   {
     id: "research",
@@ -32,7 +33,14 @@ export const promptTemplates = [
     title: "Rewrite text",
     category: "Writing",
     template:
-      "Rewrite this for clarity and concision. Keep meaning and tone:\n\n{input}",
+      "Rewrite this for clarity and concision, for {audience}. Keep the meaning:\n\n{input}",
+  },
+  {
+    id: "translate",
+    title: "Translate",
+    category: "Writing",
+    template:
+      "Translate this into {language}. Keep the tone and formatting, and flag anything that does not translate well:\n\n{input}",
   },
   {
     id: "learn",

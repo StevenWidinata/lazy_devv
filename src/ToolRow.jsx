@@ -4,6 +4,8 @@ import { hasKeyboard } from "./utils/keys";
 
 // One row for a tool: click to send/open. Apps get a pin toggle that sorts
 // them first; AI rows show the number key that sends to them instead.
+// With `pick` set (0 = not picked, n = place in the queue) the row is a
+// toggle for choosing several AIs.
 export default function ToolRow({
   tool,
   pinned,
@@ -11,15 +13,20 @@ export default function ToolRow({
   onSelect,
   actionLabel,
   shortcut,
+  pick,
 }) {
-  const showKey = shortcut && hasKeyboard;
+  const picking = pick !== undefined;
+  const showKey = shortcut && hasKeyboard && !picking;
   return (
     <div className="group relative">
       <button
         type="button"
-        className={`tool-row ${onPin || showKey ? "" : "!pr-3"}`}
+        className={`tool-row ${onPin || showKey || picking ? "" : "!pr-3"} ${
+          pick ? "!border-accent" : ""
+        }`}
         onClick={() => onSelect(tool)}
-        aria-label={`${actionLabel} ${tool.name}`}
+        aria-label={picking ? tool.name : `${actionLabel} ${tool.name}`}
+        aria-pressed={picking ? pick > 0 : undefined}
         aria-keyshortcuts={showKey ? shortcut : undefined}
       >
         <BrandIcon tool={tool} />
@@ -34,6 +41,18 @@ export default function ToolRow({
         >
           {shortcut}
         </kbd>
+      )}
+      {picking && (
+        <span
+          aria-hidden="true"
+          className={`pointer-events-none absolute right-3 top-1/2 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded-[5px] border text-[11px] font-medium tabular-nums ${
+            pick
+              ? "border-accent bg-accent text-accent-ink"
+              : "border-line-strong text-transparent"
+          }`}
+        >
+          {pick || ""}
+        </span>
       )}
       {onPin && (
         <button

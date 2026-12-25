@@ -34,7 +34,7 @@ export default function RecentPrompts({ history, onUse, onDelete }) {
           <p className="mt-1 text-sm text-fg-2">
             Pick one to put it back in the editor
           </p>
-          <ul className="mt-4 grid gap-1">
+          <ul className="mt-4 grid grid-cols-1 gap-1">
             {visible.map((item) => (
               <li key={item.id} className="group flex items-center gap-1">
                 <button

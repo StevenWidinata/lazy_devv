@@ -75,6 +75,43 @@ assert.deepEqual(
   { url: "https://site.test?q=hello%20world", mode: "deep-link" },
 );
 
+{
+  const {
+    MAX_LINK_LENGTH,
+    ensureInputSlot,
+    fillTemplate,
+    humanizeVariable,
+    templateVariables,
+  } = await import("./prompt.js");
+  assert.deepEqual(
+    templateVariables("In {language}, {input} for {audience} in {language}"),
+    ["language", "audience"],
+  );
+  assert.equal(humanizeVariable("target_language"), "Target language");
+  // Every {input} is filled; empty fields stay visible as [name].
+  assert.equal(
+    fillTemplate("{input} / {input} in {language} for {who}", " x ", {
+      language: "Go",
+    }),
+    "x / x in Go for [who]",
+  );
+  assert.equal(ensureInputSlot("Summarize"), "Summarize\n\n{input}");
+  assert.equal(ensureInputSlot("A {input} B"), "A {input} B");
+
+  // A prompt too long for a link is copied instead of deep-linked.
+  const tool = {
+    url: "https://site.test",
+    promptUrl: (text) => `https://site.test?q=${text}`,
+  };
+  const long = prepareLaunch(tool, "a".repeat(MAX_LINK_LENGTH), {
+    writeText: async () => {},
+  });
+  assert.equal(long.mode, "paste");
+  assert.equal(long.tooLong, true);
+  assert.equal(long.url, "https://site.test");
+  assert.equal(await long.copied, true);
+}
+
 console.log("prompt utilities: ok");
 
 import { filterGroup, scoreMatch } from "./palette.js";

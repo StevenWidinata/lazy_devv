@@ -46,7 +46,7 @@ export default function CustomTools({ custom, onAdd, onRemove }) {
         Added tools appear under Copy, then paste
       </p>
       {custom.length > 0 && (
-        <ul className="mt-4 grid gap-1">
+        <ul className="mt-4 grid grid-cols-1 gap-1">
           {custom.map((tool) => (
             <li key={tool.id} className="flex items-center gap-3 pl-2">
               <BrandIcon tool={tool} />

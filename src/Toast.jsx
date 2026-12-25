@@ -1,10 +1,16 @@
 // Always-mounted live region so screen readers announce each new notice.
-export default function Toast({ notice, raised, onDismiss }) {
+// raised: lift above the phone dock. raisedAll: lift on every screen size,
+// for the queue bar, which shows on desktop too.
+export default function Toast({ notice, raised, raisedAll, onDismiss }) {
   return (
     <div
       aria-live="polite"
       className={`pointer-events-none fixed inset-x-4 bottom-4 z-40 flex justify-center transition-transform duration-300 ease-out sm:inset-x-auto sm:bottom-6 sm:right-6 ${
-        raised ? "-translate-y-20 lg:translate-y-0" : ""
+        raisedAll
+          ? "-translate-y-20"
+          : raised
+            ? "-translate-y-20 lg:translate-y-0"
+            : ""
       }`}
       style={{ marginBottom: "env(safe-area-inset-bottom)" }}
     >

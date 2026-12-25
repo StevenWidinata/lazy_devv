@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import {
   Copy,
+  CopyPlus,
   CornerDownLeft,
+  FilePlus,
   Keyboard,
   Moon,
   PenLine,
@@ -16,17 +18,19 @@ import CustomizeDialog from "./CustomizeDialog";
 import CustomTools from "./CustomTools";
 import MobileDock from "./MobileDock";
 import PromptComposer from "./PromptComposer";
+import QueueBar from "./QueueBar";
 import RecentPrompts from "./RecentPrompts";
 import RecipePacks from "./RecipePacks";
 import SendPanel from "./SendPanel";
 import ShortcutsDialog from "./ShortcutsDialog";
+import TemplateDialog from "./TemplateDialog";
 import Toast from "./Toast";
 import { defaultTools } from "./data/aiTools";
 import { enhancers, promptTemplates } from "./data/promptTemplates";
 import { recipes } from "./data/recipes";
 import { validateCatalog } from "./utils/catalog";
 import { historyEntry, prepareLaunch } from "./utils/launcher";
-import { appendEnhancers, applyTemplate } from "./utils/prompt";
+import { appendEnhancers, ensureInputSlot, fillTemplate } from "./utils/prompt";
 import { hasKeyboard, isTyping, modKey } from "./utils/keys";
 import { getStoredValue, setStoredValue } from "./utils/storage";
 import { applyOrder, initialOrder, moveWithinGroup } from "./utils/toolPrefs";
@@ -35,6 +39,20 @@ import { applyOrder, initialOrder, moveWithinGroup } from "./utils/toolPrefs";
 if (import.meta.env.DEV) validateCatalog(defaultTools, recipes);
 
 const DEFAULT_AI = "chatgpt";
+// Saved data can be edited by hand or come from an older version; keep only
+// entries with the expected shape.
+const validTemplates = (list) =>
+  Array.isArray(list)
+    ? list.filter(
+        (t) =>
+          t &&
+          typeof t.id === "string" &&
+          typeof t.title === "string" &&
+          typeof t.template === "string",
+      )
+    : [];
+const validStrings = (list) =>
+  Array.isArray(list) ? list.filter((x) => typeof x === "string" && x) : [];
 const isPromptTool = (tool) =>
   ["AI", "Search", "Code", "Image", "Custom"].includes(tool.category);
 const pinnedFirst = (list, pinned) => [
@@ -57,6 +75,20 @@ export default function App() {
   const [prompt, setPrompt] = useState("");
   const [template, setTemplate] = useState(null);
   const [extras, setExtras] = useState([]);
+  const [vars, setVars] = useState({});
+  const [customTemplates, setCustomTemplates] = useState(() =>
+    validTemplates(getStoredValue("customTemplates", [])).map((t) => ({
+      ...t,
+      category: "Custom",
+      custom: true,
+    })),
+  );
+  const [customEnhancers, setCustomEnhancers] = useState(() =>
+    validStrings(getStoredValue("customEnhancers", [])),
+  );
+  const [editingTemplate, setEditingTemplate] = useState(null);
+  const [picked, setPicked] = useState(null);
+  const [queue, setQueue] = useState(null);
   const [favorites, setFavorites] = useState(() =>
     getStoredValue("favorites", []),
   );
@@ -92,8 +124,14 @@ export default function App() {
   );
 
   const tools = [...defaultTools, ...custom];
+  const allTemplates = [...promptTemplates, ...customTemplates];
+  const allEnhancers = [...enhancers, ...customEnhancers];
   const base = template
-    ? applyTemplate(template.template, prompt || "[paste your content here]")
+    ? fillTemplate(
+        template.template,
+        prompt || "[paste your content here]",
+        vars,
+      )
     : prompt;
   const output = appendEnhancers(base, extras);
   const promptTools = applyOrder(tools.filter(isPromptTool), order);
@@ -122,7 +160,25 @@ export default function App() {
     setStoredValue("aiOrder", order);
     setStoredValue("aiHidden", hidden);
     setStoredValue("aiDefault", defaultId);
-  }, [favorites, history, custom, order, hidden, defaultId]);
+    setStoredValue(
+      "customTemplates",
+      customTemplates.map(({ id, title, template }) => ({
+        id,
+        title,
+        template,
+      })),
+    );
+    setStoredValue("customEnhancers", customEnhancers);
+  }, [
+    favorites,
+    history,
+    custom,
+    order,
+    hidden,
+    defaultId,
+    customTemplates,
+    customEnhancers,
+  ]);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -135,10 +191,11 @@ export default function App() {
 
   // One listener for every shortcut; it reads fresh state through a ref.
   const latest = useRef(null);
-  latest.current = { dialog, defaultTool, sendOrder, send };
+  latest.current = { dialog, defaultTool, sendOrder, send, picked, togglePick };
   useEffect(() => {
     const onKey = (e) => {
-      const { dialog, defaultTool, sendOrder, send } = latest.current;
+      const { dialog, defaultTool, sendOrder, send, picked, togglePick } =
+        latest.current;
       const mod = e.metaKey || e.ctrlKey;
       if (mod && !e.altKey && e.key.toLowerCase() === "k") {
         e.preventDefault();
@@ -161,7 +218,9 @@ export default function App() {
         setDialog("shortcuts");
       } else if (/^[1-9]$/.test(e.key) && sendOrder[Number(e.key) - 1]) {
         e.preventDefault();
-        send(sendOrder[Number(e.key) - 1]);
+        const tool = sendOrder[Number(e.key) - 1];
+        if (picked) togglePick(tool);
+        else send(tool);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -222,7 +281,9 @@ export default function App() {
     result.copied.then((ok) =>
       notify(
         ok
-          ? `Prompt copied. Paste it into ${tool.name}`
+          ? result.tooLong
+            ? `Too long for a link, so it was copied. Paste it into ${tool.name}`
+            : `Prompt copied. Paste it into ${tool.name}`
           : `Couldn't copy the prompt. Use Copy, then paste it into ${tool.name}`,
       ),
     );
@@ -324,6 +385,104 @@ export default function App() {
     });
   }
 
+  const setVar = (name, value) => setVars((all) => ({ ...all, [name]: value }));
+
+  function openTemplateDialog(existing = null) {
+    setEditingTemplate(existing);
+    window.setTimeout(() => setDialog("template"), 0);
+  }
+
+  function saveTemplate({ title, template: text }) {
+    const body = ensureInputSlot(text);
+    if (editingTemplate) {
+      const updated = { ...editingTemplate, title, template: body };
+      setCustomTemplates((all) =>
+        all.map((t) => (t.id === updated.id ? updated : t)),
+      );
+      if (template?.id === updated.id) setTemplate(updated);
+      notify(`Saved ${title}`);
+    } else {
+      const created = {
+        id: `tpl-${Date.now()}`,
+        title,
+        template: body,
+        category: "Custom",
+        custom: true,
+      };
+      setCustomTemplates((all) => [...all, created]);
+      setTemplate(created);
+      notify(`${title} saved and selected`);
+    }
+    setDialog(null);
+    setEditingTemplate(null);
+  }
+
+  function deleteTemplate(item) {
+    const index = customTemplates.findIndex((t) => t.id === item.id);
+    setCustomTemplates((all) => all.filter((t) => t.id !== item.id));
+    if (template?.id === item.id) setTemplate(null);
+    notify(`${item.title} deleted`, {
+      label: "Undo",
+      run: () =>
+        setCustomTemplates((all) => {
+          const next = [...all];
+          next.splice(index, 0, item);
+          return next;
+        }),
+    });
+  }
+
+  function addEnhancer(text) {
+    if (!allEnhancers.includes(text))
+      setCustomEnhancers((all) => [...all, text]);
+    setExtras((all) => (all.includes(text) ? all : [...all, text]));
+  }
+
+  function removeEnhancer(text) {
+    const wasOn = extras.includes(text);
+    setCustomEnhancers((all) => all.filter((x) => x !== text));
+    setExtras((all) => all.filter((x) => x !== text));
+    notify("Add-on removed", {
+      label: "Undo",
+      run: () => {
+        setCustomEnhancers((all) => [...all, text]);
+        if (wasOn) setExtras((all) => [...all, text]);
+      },
+    });
+  }
+
+  function startPicking() {
+    setPicked([]);
+    sendRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  function togglePick(tool) {
+    setPicked((all) =>
+      all.includes(tool.id)
+        ? all.filter((id) => id !== tool.id)
+        : [...all, tool.id],
+    );
+  }
+
+  function startQueue() {
+    const list = picked
+      .map((id) => tools.find((tool) => tool.id === id))
+      .filter(Boolean);
+    if (!list.length) return;
+    send(list[0]);
+    setPicked(null);
+    setQueue(list.length > 1 ? { tools: list, index: 1 } : null);
+  }
+
+  function nextInQueue() {
+    send(queue.tools[queue.index]);
+    setQueue(
+      queue.index + 1 < queue.tools.length
+        ? { ...queue, index: queue.index + 1 }
+        : null,
+    );
+  }
+
   const actions = [
     {
       id: "focus",
@@ -354,6 +513,20 @@ export default function App() {
       label: "Clear prompt",
       keywords: ["clear prompt", "reset", "delete"],
       run: clear,
+    },
+    {
+      id: "several",
+      icon: CopyPlus,
+      label: "Send to several AIs",
+      keywords: ["send to several", "compare", "multi send", "many"],
+      run: () => window.setTimeout(startPicking, 0),
+    },
+    {
+      id: "new-template",
+      icon: FilePlus,
+      label: "New template",
+      keywords: ["new template", "create template", "save template"],
+      run: () => openTemplateDialog(),
     },
     {
       id: "customize",
@@ -412,7 +585,7 @@ export default function App() {
     setRecipeFocus((n) => n + 1);
   }
 
-  const dockVisible = Boolean(output) && !sendVisible;
+  const dockVisible = Boolean(output) && !sendVisible && !picked && !queue;
 
   return (
     <div className="min-h-screen pb-24 lg:pb-0">
@@ -489,20 +662,28 @@ export default function App() {
           </p>
         </div>
 
-        <div className="mt-8 grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_440px] lg:gap-6">
+        <div className="mt-8 grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_440px] lg:grid-rows-[auto_1fr] lg:gap-6">
           <PromptComposer
             inputRef={promptRef}
             prompt={prompt}
             setPrompt={setPrompt}
             activeTemplate={template}
             setActiveTemplate={setTemplate}
+            vars={vars}
+            setVar={setVar}
             extras={extras}
             setExtras={setExtras}
-            templates={promptTemplates}
-            enhancers={enhancers}
+            templates={allTemplates}
+            enhancers={allEnhancers}
+            customEnhancers={customEnhancers}
             output={output}
             onCopy={copy}
             onClear={clear}
+            onNewTemplate={() => openTemplateDialog()}
+            onEditTemplate={openTemplateDialog}
+            onDeleteTemplate={deleteTemplate}
+            onAddEnhancer={addEnhancer}
+            onRemoveEnhancer={removeEnhancer}
           />
           <SendPanel
             ref={sendRef}
@@ -512,6 +693,11 @@ export default function App() {
             hasPrompt={Boolean(output)}
             defaultTool={defaultTool}
             onCustomize={() => setDialog("customize")}
+            picked={picked}
+            onStartPicking={startPicking}
+            onTogglePick={togglePick}
+            onCancelPicking={() => setPicked(null)}
+            onStartQueue={startQueue}
           />
           <div className="lg:col-start-1 lg:row-start-2">
             <RecentPrompts
@@ -559,7 +745,7 @@ export default function App() {
         onClose={() => setDialog(null)}
         actions={actions}
         sendTools={promptTools}
-        templates={promptTemplates}
+        templates={allTemplates}
         history={history}
         apps={apps}
         recipes={recipes}
@@ -580,14 +766,29 @@ export default function App() {
         onDefault={setDefaultId}
         onReset={resetSendList}
       />
+      <TemplateDialog
+        open={dialog === "template"}
+        initial={editingTemplate}
+        onSave={saveTemplate}
+        onClose={() => {
+          setDialog(null);
+          setEditingTemplate(null);
+        }}
+      />
       <ShortcutsDialog
         open={dialog === "shortcuts"}
         onClose={() => setDialog(null)}
         defaultName={defaultTool?.name || "your default AI"}
       />
+      <QueueBar
+        queue={queue}
+        onNext={nextInQueue}
+        onStop={() => setQueue(null)}
+      />
       <Toast
         notice={notice}
         raised={dockVisible}
+        raisedAll={Boolean(queue)}
         onDismiss={() => setNoticeState(null)}
       />
     </div>
