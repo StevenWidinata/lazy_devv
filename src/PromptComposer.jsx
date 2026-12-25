@@ -1,8 +1,5 @@
 import { Check, Copy, X } from "lucide-react";
-
-const hasKeyboard =
-  typeof window !== "undefined" &&
-  window.matchMedia?.("(hover: hover) and (pointer: fine)").matches;
+import { hasKeyboard } from "./utils/keys";
 
 const count = new Intl.NumberFormat();
 

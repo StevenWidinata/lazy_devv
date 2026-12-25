@@ -1,13 +1,25 @@
 import { useEffect, useRef, useState } from "react";
-import { Moon, Sun } from "lucide-react";
+import {
+  Copy,
+  CornerDownLeft,
+  Keyboard,
+  Moon,
+  PenLine,
+  Search,
+  SlidersHorizontal,
+  Sun,
+  X,
+} from "lucide-react";
 import AppsSection from "./AppsSection";
-import CommandBar from "./CommandBar";
+import CommandPalette from "./CommandPalette";
+import CustomizeDialog from "./CustomizeDialog";
 import CustomTools from "./CustomTools";
 import MobileDock from "./MobileDock";
 import PromptComposer from "./PromptComposer";
 import RecentPrompts from "./RecentPrompts";
 import RecipePacks from "./RecipePacks";
 import SendPanel from "./SendPanel";
+import ShortcutsDialog from "./ShortcutsDialog";
 import Toast from "./Toast";
 import { defaultTools } from "./data/aiTools";
 import { enhancers, promptTemplates } from "./data/promptTemplates";
@@ -15,12 +27,14 @@ import { recipes } from "./data/recipes";
 import { validateCatalog } from "./utils/catalog";
 import { historyEntry, prepareLaunch } from "./utils/launcher";
 import { appendEnhancers, applyTemplate } from "./utils/prompt";
+import { hasKeyboard, isTyping, modKey } from "./utils/keys";
 import { getStoredValue, setStoredValue } from "./utils/storage";
+import { applyOrder, initialOrder, moveWithinGroup } from "./utils/toolPrefs";
 
 // Catch broken catalog edits during development, once, not on every render.
 if (import.meta.env.DEV) validateCatalog(defaultTools, recipes);
 
-const DOCK_DEFAULTS = ["chatgpt", "claude", "gemini", "perplexity"];
+const DEFAULT_AI = "chatgpt";
 const isPromptTool = (tool) =>
   ["AI", "Search", "Code", "Image", "Custom"].includes(tool.category);
 const pinnedFirst = (list, pinned) => [
@@ -61,21 +75,39 @@ export default function App() {
   const [recipe, setRecipe] = useState(null);
   const [recipeFocus, setRecipeFocus] = useState(0);
   const [sendVisible, setSendVisible] = useState(false);
+  const [dialog, setDialog] = useState(null);
+  // Older versions pinned AIs instead of ordering them; pins seed the order.
+  const [order, setOrder] = useState(() =>
+    getStoredValue(
+      "aiOrder",
+      initialOrder(
+        defaultTools.filter(isPromptTool),
+        getStoredValue("favorites", []),
+      ),
+    ),
+  );
+  const [hidden, setHidden] = useState(() => getStoredValue("aiHidden", []));
+  const [defaultId, setDefaultId] = useState(() =>
+    getStoredValue("aiDefault", DEFAULT_AI),
+  );
 
   const tools = [...defaultTools, ...custom];
   const base = template
     ? applyTemplate(template.template, prompt || "[paste your content here]")
     : prompt;
   const output = appendEnhancers(base, extras);
-  const promptTools = pinnedFirst(tools.filter(isPromptTool), favorites);
+  const promptTools = applyOrder(tools.filter(isPromptTool), order);
+  const shownTools = promptTools.filter((tool) => !hidden.includes(tool.id));
+  const fills = shownTools.filter((tool) => tool.promptUrl);
+  const pastes = shownTools.filter((tool) => !tool.promptUrl);
+  const sendOrder = [...fills, ...pastes];
+  const defaultTool =
+    tools.find((tool) => tool.id === defaultId) || sendOrder[0] || null;
   const apps = pinnedFirst(
     tools.filter((tool) => !isPromptTool(tool)),
     favorites,
   );
-  const dockTools = [
-    ...promptTools.filter((tool) => favorites.includes(tool.id)),
-    ...DOCK_DEFAULTS.map((id) => tools.find((tool) => tool.id === id)),
-  ]
+  const dockTools = [defaultTool, ...sendOrder]
     .filter(Boolean)
     .filter((tool, i, all) => all.indexOf(tool) === i)
     .slice(0, 4);
@@ -87,7 +119,10 @@ export default function App() {
     setStoredValue("favorites", favorites);
     setStoredValue("history", history);
     setStoredValue("tools", custom);
-  }, [favorites, history, custom]);
+    setStoredValue("aiOrder", order);
+    setStoredValue("aiHidden", hidden);
+    setStoredValue("aiDefault", defaultId);
+  }, [favorites, history, custom, order, hidden, defaultId]);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -98,16 +133,39 @@ export default function App() {
       ?.setAttribute("content", theme === "dark" ? "#141415" : "#fafafa");
   }, [theme]);
 
+  // One listener for every shortcut; it reads fresh state through a ref.
+  const latest = useRef(null);
+  latest.current = { dialog, defaultTool, sendOrder, send };
   useEffect(() => {
-    const fn = (e) => {
-      const tag = document.activeElement?.tagName;
-      if (e.key === "/" && tag !== "TEXTAREA" && tag !== "INPUT") {
+    const onKey = (e) => {
+      const { dialog, defaultTool, sendOrder, send } = latest.current;
+      const mod = e.metaKey || e.ctrlKey;
+      if (mod && !e.altKey && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setDialog((d) => (d === "palette" ? null : "palette"));
+        return;
+      }
+      if (dialog || e.repeat) return;
+      if (mod && e.key === "Enter") {
+        if (!defaultTool) return;
+        e.preventDefault();
+        send(defaultTool);
+        return;
+      }
+      if (mod || e.altKey || isTyping(e.target)) return;
+      if (e.key === "/") {
         e.preventDefault();
         promptRef.current?.focus();
+      } else if (e.key === "?") {
+        e.preventDefault();
+        setDialog("shortcuts");
+      } else if (/^[1-9]$/.test(e.key) && sendOrder[Number(e.key) - 1]) {
+        e.preventDefault();
+        send(sendOrder[Number(e.key) - 1]);
       }
     };
-    window.addEventListener("keydown", fn);
-    return () => window.removeEventListener("keydown", fn);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
   }, []);
 
   useEffect(() => {
@@ -171,7 +229,10 @@ export default function App() {
   }
 
   async function copy() {
-    if (!output) return;
+    if (!output) {
+      notify("Nothing to copy yet. Write a prompt first");
+      return;
+    }
     try {
       await navigator.clipboard.writeText(output);
       notify("Prompt copied");
@@ -209,13 +270,120 @@ export default function App() {
     });
   }
 
+  // Deferred so it runs after a closing dialog hands focus back.
+  function focusPrompt() {
+    window.setTimeout(() => {
+      promptRef.current?.focus();
+      promptRef.current?.scrollIntoView({
+        behavior: "smooth",
+        block: "center",
+      });
+    }, 0);
+  }
+
   function reusePrompt(item) {
     setPrompt(item.text);
     setTemplate(null);
     setExtras([]);
-    promptRef.current?.focus();
-    promptRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+    focusPrompt();
   }
+
+  function chooseTemplate(next) {
+    setTemplate(next);
+    focusPrompt();
+  }
+
+  const toggleHidden = (id) =>
+    setHidden((all) =>
+      all.includes(id) ? all.filter((x) => x !== id) : [...all, id],
+    );
+  const groupOf = (id) =>
+    tools.find((tool) => tool.id === id)?.promptUrl ? "fill" : "paste";
+  const moveTool = (id, direction) =>
+    setOrder(
+      moveWithinGroup(
+        promptTools.map((tool) => tool.id),
+        id,
+        direction,
+        groupOf,
+      ),
+    );
+
+  function resetSendList() {
+    const snapshot = { order, hidden, defaultId };
+    setOrder(initialOrder(defaultTools.filter(isPromptTool), []));
+    setHidden([]);
+    setDefaultId(DEFAULT_AI);
+    notify("Send to list reset", {
+      label: "Undo",
+      run: () => {
+        setOrder(snapshot.order);
+        setHidden(snapshot.hidden);
+        setDefaultId(snapshot.defaultId);
+      },
+    });
+  }
+
+  const actions = [
+    {
+      id: "focus",
+      icon: PenLine,
+      label: "Write a prompt",
+      keys: ["/"],
+      keywords: ["write prompt", "focus editor", "jump"],
+      run: focusPrompt,
+    },
+    defaultTool && {
+      id: "send-default",
+      icon: CornerDownLeft,
+      label: `Send to ${defaultTool.name}`,
+      keys: [modKey, "↵"],
+      keywords: ["send default", defaultTool.name],
+      run: () => send(defaultTool),
+    },
+    {
+      id: "copy",
+      icon: Copy,
+      label: "Copy prompt",
+      keywords: ["copy prompt", "clipboard"],
+      run: copy,
+    },
+    {
+      id: "clear",
+      icon: X,
+      label: "Clear prompt",
+      keywords: ["clear prompt", "reset", "delete"],
+      run: clear,
+    },
+    {
+      id: "customize",
+      icon: SlidersHorizontal,
+      label: "Customize Send to",
+      keywords: [
+        "customize send",
+        "hide ai",
+        "reorder",
+        "default ai",
+        "settings",
+      ],
+      run: () => window.setTimeout(() => setDialog("customize"), 0),
+    },
+    {
+      id: "theme",
+      icon: theme === "dark" ? Sun : Moon,
+      label: `Switch to ${theme === "dark" ? "light" : "dark"} theme`,
+      keywords: ["theme", "dark mode", "light mode"],
+      run: toggleTheme,
+    },
+    {
+      id: "shortcuts",
+      icon: Keyboard,
+      label: "Keyboard shortcuts",
+      keys: ["?"],
+      keywords: ["keyboard shortcuts", "help", "keys"],
+      run: () => window.setTimeout(() => setDialog("shortcuts"), 0),
+    },
+  ].filter(Boolean);
 
   function addTool({ name, url }) {
     setCustom((all) => [
@@ -266,16 +434,39 @@ export default function App() {
           </span>
         </a>
         <div className="order-last w-full lg:order-none lg:ml-auto lg:max-w-md">
-          <CommandBar
-            tools={tools}
-            recipes={recipes}
-            onOpenTool={openApp}
-            onOpenRecipe={openRecipe}
-          />
+          <button
+            type="button"
+            onClick={() => setDialog("palette")}
+            aria-keyshortcuts="Control+K Meta+K"
+            aria-haspopup="dialog"
+            className="control flex h-10 w-full items-center gap-2 text-left text-fg-3"
+          >
+            <Search size={16} strokeWidth={1.5} aria-hidden="true" />
+            <span className="min-w-0 flex-1 truncate">
+              Search apps, AIs and commands…
+            </span>
+            {hasKeyboard && (
+              <span className="flex items-center gap-1" aria-hidden="true">
+                <kbd className="keycap">{modKey}</kbd>
+                <kbd className="keycap">K</kbd>
+              </span>
+            )}
+          </button>
         </div>
+        {hasKeyboard && (
+          <button
+            type="button"
+            className="btn btn-ghost icon-btn ml-auto lg:ml-0"
+            aria-label="Keyboard shortcuts"
+            title="Keyboard shortcuts (?)"
+            onClick={() => setDialog("shortcuts")}
+          >
+            <Keyboard size={18} strokeWidth={1.5} aria-hidden="true" />
+          </button>
+        )}
         <button
           type="button"
-          className="btn btn-ghost icon-btn ml-auto lg:ml-0"
+          className={`btn btn-ghost icon-btn lg:ml-0 ${hasKeyboard ? "" : "ml-auto"}`}
           aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}
           title={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}
           onClick={toggleTheme}
@@ -315,11 +506,12 @@ export default function App() {
           />
           <SendPanel
             ref={sendRef}
-            tools={promptTools}
-            pinned={favorites}
-            onPin={pin}
+            fills={fills}
+            pastes={pastes}
             onSend={send}
             hasPrompt={Boolean(output)}
+            defaultTool={defaultTool}
+            onCustomize={() => setDialog("customize")}
           />
           <div className="lg:col-start-1 lg:row-start-2">
             <RecentPrompts
@@ -361,6 +553,37 @@ export default function App() {
             block: "start",
           })
         }
+      />
+      <CommandPalette
+        open={dialog === "palette"}
+        onClose={() => setDialog(null)}
+        actions={actions}
+        sendTools={promptTools}
+        templates={promptTemplates}
+        history={history}
+        apps={apps}
+        recipes={recipes}
+        onSend={send}
+        onApplyTemplate={chooseTemplate}
+        onReuse={reusePrompt}
+        onOpenApp={openApp}
+        onOpenRecipe={openRecipe}
+      />
+      <CustomizeDialog
+        open={dialog === "customize"}
+        onClose={() => setDialog(null)}
+        tools={promptTools}
+        hidden={hidden}
+        defaultId={defaultTool?.id}
+        onToggle={toggleHidden}
+        onMove={moveTool}
+        onDefault={setDefaultId}
+        onReset={resetSendList}
+      />
+      <ShortcutsDialog
+        open={dialog === "shortcuts"}
+        onClose={() => setDialog(null)}
+        defaultName={defaultTool?.name || "your default AI"}
       />
       <Toast
         notice={notice}

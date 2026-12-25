@@ -77,21 +77,47 @@ assert.deepEqual(
 
 console.log("prompt utilities: ok");
 
-import { searchCatalog } from "./catalog.js";
+import { filterGroup, scoreMatch } from "./palette.js";
+import { applyOrder, initialOrder, moveWithinGroup } from "./toolPrefs.js";
 {
-  const recipes = [
-    {
-      id: "ppt",
-      title: "Build presentation",
-      description: "Draft, design slides.",
-      aliases: [],
-    },
-    { id: "ui", title: "Design UI", description: "Interfaces.", aliases: [] },
+  assert.equal(scoreMatch("gem", ["Gemini"]), 3);
+  assert.equal(scoreMatch("pres", ["Build presentation"]), 2);
+  assert.equal(scoreMatch("ent", ["Build presentation"]), 1);
+  assert.equal(scoreMatch("zzz", ["Gemini"]), 0);
+  assert.equal(scoreMatch("  ", ["anything"]), 1);
+  const items = [
+    { id: "a", keywords: ["Design UI", "figma"] },
+    { id: "b", keywords: ["Build presentation", "slides"] },
+    { id: "c", keywords: ["Slack"] },
   ];
-  assert.equal(searchCatalog("design", [], recipes)[0].item.id, "ui");
+  // Both start with "sl" via a keyword, so ties keep catalog order.
+  assert.deepEqual(
+    filterGroup(items, "sl").map((x) => x.id),
+    ["b", "c"],
+  );
+  assert.deepEqual(
+    filterGroup(items, "", 2).map((x) => x.id),
+    ["a", "b"],
+  );
+}
+{
+  const tools = [{ id: "a" }, { id: "b" }, { id: "c" }, { id: "new" }];
+  assert.deepEqual(
+    applyOrder(tools, ["c", "a", "gone"]).map((t) => t.id),
+    ["c", "a", "b", "new"],
+  );
+  const group = (id) => (id === "x" ? "fill" : "paste");
+  // "b" skips over "x" from the other group and swaps with "a".
+  assert.deepEqual(moveWithinGroup(["a", "x", "b"], "b", -1, group), [
+    "b",
+    "x",
+    "a",
+  ]);
+  assert.deepEqual(moveWithinGroup(["a", "b"], "a", -1, group), ["a", "b"]);
+  assert.deepEqual(initialOrder(tools, ["c"]), ["c", "a", "b", "new"]);
 }
 {
   const { historyEntry } = await import("./launcher.js");
   assert.equal(typeof historyEntry("hi").createdAt, "number");
 }
-console.log("search + history: ok");
+console.log("palette + ordering + history: ok");
