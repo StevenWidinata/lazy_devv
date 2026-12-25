@@ -1,23 +1,40 @@
 import { useState } from "react";
 
-export default function BrandIcon({ tool }) {
+const SIZES = {
+  sm: "h-5 w-5 rounded-[5px] text-[8px]",
+  md: "h-8 w-8 rounded-lg text-[10px]",
+};
+
+export default function BrandIcon({ tool, size = "md" }) {
   const [failed, setFailed] = useState(false);
-  const domain = new URL(tool.url).hostname;
-  const logo = `https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=128`;
+  let domain = "";
+  try {
+    domain = new URL(tool.url).hostname;
+  } catch {
+    // Fall through to the text mark.
+  }
+  const px = size === "sm" ? 20 : 32;
+  const showImage = domain && !failed;
 
   return (
     <span
-      className={`mb-4 flex h-11 w-11 items-center justify-center overflow-hidden rounded-xl bg-gradient-to-br text-xs font-black text-zinc-950 ${tool.accent}`}
+      aria-hidden="true"
+      className={`flex shrink-0 items-center justify-center overflow-hidden border border-line bg-raised font-mono font-medium text-fg-2 ${SIZES[size]}`}
     >
-      {!failed && (
+      {showImage ? (
         <img
-          src={logo}
+          src={`https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=64`}
           alt=""
-          className="h-full w-full object-cover p-1"
+          width={px}
+          height={px}
+          loading="lazy"
+          decoding="async"
+          className="h-full w-full object-cover"
           onError={() => setFailed(true)}
         />
+      ) : (
+        (tool.icon || tool.name.slice(0, 2)).slice(0, 3)
       )}
-      {failed && tool.icon}
     </span>
   );
 }

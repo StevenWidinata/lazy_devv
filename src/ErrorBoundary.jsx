@@ -10,17 +10,19 @@ export default class ErrorBoundary extends Component {
   render() {
     if (this.state.error) {
       return (
-        <main className="app-page theme-dark min-h-screen p-8">
+        <main className="min-h-screen bg-page p-6 text-fg sm:p-12">
           <section className="card mx-auto max-w-lg p-6">
-            <h1 className="text-xl font-black">Lazy Dev hit an error</h1>
-            <p className="mt-2 text-zinc-400">
-              Refresh page. Your saved shortcuts remain in this browser.
+            <h1 className="text-xl font-medium">Lazy Dev stopped working</h1>
+            <p className="mt-2 text-fg-2">
+              Reload the page to continue. Your pins, history and custom tools
+              are saved in this browser.
             </p>
             <button
-              className="button mt-5 bg-violet-500 text-white"
+              type="button"
+              className="btn btn-primary mt-6"
               onClick={() => window.location.reload()}
             >
-              Refresh
+              Reload page
             </button>
           </section>
         </main>
