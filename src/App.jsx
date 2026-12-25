@@ -3,7 +3,10 @@ import {
   Copy,
   CopyPlus,
   CornerDownLeft,
+  Download,
   FilePlus,
+  Link2,
+  MonitorDown,
   Keyboard,
   Moon,
   PenLine,
@@ -16,6 +19,7 @@ import AppsSection from "./AppsSection";
 import CommandPalette from "./CommandPalette";
 import CustomizeDialog from "./CustomizeDialog";
 import CustomTools from "./CustomTools";
+import DataCard from "./DataCard";
 import MobileDock from "./MobileDock";
 import PromptComposer from "./PromptComposer";
 import QueueBar from "./QueueBar";
@@ -36,6 +40,12 @@ import {
   fillTemplate,
   templateVariables,
 } from "./utils/prompt";
+import {
+  BACKUP_KEYS,
+  buildShareUrl,
+  createBackup,
+  readSharedPrompt,
+} from "./utils/backup";
 import { hydrateCustomTool, storableTool } from "./utils/customTools";
 import { hasKeyboard, isTyping, modKey } from "./utils/keys";
 import { MAX_SAVED, findSaved } from "./utils/library";
@@ -79,7 +89,17 @@ function Mark() {
 export default function App() {
   const promptRef = useRef(null);
   const sendRef = useRef(null);
-  const [prompt, setPrompt] = useState("");
+  // A shared link (?prompt=...) opens with that prompt filled in.
+  const [sharedPrompt] = useState(() =>
+    readSharedPrompt(window.location.search),
+  );
+  const [prompt, setPrompt] = useState(sharedPrompt || "");
+  const [installEvent, setInstallEvent] = useState(null);
+  const [installed, setInstalled] = useState(
+    () =>
+      window.matchMedia?.("(display-mode: standalone)").matches ||
+      window.navigator.standalone === true,
+  );
   const [template, setTemplate] = useState(null);
   const [extras, setExtras] = useState([]);
   const [vars, setVars] = useState({});
@@ -259,6 +279,44 @@ export default function App() {
     );
     return () => window.clearTimeout(id);
   }, [notice]);
+
+  useEffect(() => {
+    if (!sharedPrompt) return;
+    window.history.replaceState(null, "", window.location.pathname);
+    setNoticeState({
+      id: Date.now(),
+      text: "Shared prompt loaded. Read it before you send it",
+    });
+  }, [sharedPrompt]);
+
+  // Install prompt (Chromium) and online/offline notices.
+  useEffect(() => {
+    const onPrompt = (event) => {
+      event.preventDefault();
+      setInstallEvent(event);
+    };
+    const onInstalled = () => {
+      setInstallEvent(null);
+      setInstalled(true);
+    };
+    const onOffline = () =>
+      setNoticeState({
+        id: Date.now(),
+        text: "You're offline. Lazy Dev still works, but AI sites need a connection",
+      });
+    const onOnline = () =>
+      setNoticeState({ id: Date.now(), text: "Back online" });
+    window.addEventListener("beforeinstallprompt", onPrompt);
+    window.addEventListener("appinstalled", onInstalled);
+    window.addEventListener("offline", onOffline);
+    window.addEventListener("online", onOnline);
+    return () => {
+      window.removeEventListener("beforeinstallprompt", onPrompt);
+      window.removeEventListener("appinstalled", onInstalled);
+      window.removeEventListener("offline", onOffline);
+      window.removeEventListener("online", onOnline);
+    };
+  }, []);
 
   // The phone dock only shows while the send list is off screen.
   useEffect(() => {
@@ -554,6 +612,67 @@ export default function App() {
     );
   }
 
+  async function share() {
+    if (!output) {
+      notify("Nothing to share yet. Write a prompt first");
+      return;
+    }
+    const url = buildShareUrl(window.location.origin, output);
+    if (!url) {
+      notify("Too long to share as a link. Use Copy instead");
+      return;
+    }
+    const touch = window.matchMedia?.("(pointer: coarse)").matches;
+    if (touch && navigator.share) {
+      try {
+        await navigator.share({ title: "Lazy Dev prompt", url });
+      } catch {
+        // Closing the share sheet is not an error.
+      }
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(url);
+      notify("Link copied. It opens Lazy Dev with this prompt filled in");
+    } catch {
+      notify("Couldn't copy the link");
+    }
+  }
+
+  function downloadBackup() {
+    const backup = createBackup((key) => getStoredValue(key, null));
+    const blob = new Blob([JSON.stringify(backup, null, 2)], {
+      type: "application/json",
+    });
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = `lazy-dev-backup-${backup.exportedAt.slice(0, 10)}.json`;
+    link.click();
+    URL.revokeObjectURL(link.href);
+    notify("Backup downloaded");
+  }
+
+  // Replaces every stored key, then reloads so all state starts fresh.
+  function restoreBackup(data) {
+    for (const key of Object.keys(BACKUP_KEYS)) {
+      if (key in data) setStoredValue(key, data[key]);
+      else
+        try {
+          window.localStorage.removeItem(key);
+        } catch {
+          // Storage blocked: nothing to remove.
+        }
+    }
+    window.location.replace(window.location.pathname);
+  }
+
+  async function install() {
+    if (!installEvent) return;
+    installEvent.prompt();
+    await installEvent.userChoice.catch(() => null);
+    setInstallEvent(null);
+  }
+
   const actions = [
     {
       id: "focus",
@@ -591,6 +710,27 @@ export default function App() {
       label: "Send to several AIs",
       keywords: ["send to several", "compare", "multi send", "many"],
       run: () => window.setTimeout(startPicking, 0),
+    },
+    {
+      id: "share",
+      icon: Link2,
+      label: "Share prompt as a link",
+      keywords: ["share link", "send to a friend", "url"],
+      run: share,
+    },
+    {
+      id: "backup",
+      icon: Download,
+      label: "Download backup",
+      keywords: ["backup", "export", "download data"],
+      run: downloadBackup,
+    },
+    installEvent && {
+      id: "install",
+      icon: MonitorDown,
+      label: "Install Lazy Dev",
+      keywords: ["install app", "pwa", "offline"],
+      run: install,
     },
     {
       id: "new-template",
@@ -767,6 +907,7 @@ export default function App() {
             onRemoveEnhancer={removeEnhancer}
             isSaved={Boolean(currentSaved)}
             onToggleSave={toggleSaveCurrent}
+            onShare={share}
           />
           <SendPanel
             ref={sendRef}
@@ -813,11 +954,18 @@ export default function App() {
           focusToken={recipeFocus}
         />
 
-        <div className="mt-12 max-w-xl pb-12">
+        <div className="mt-12 grid grid-cols-1 items-start gap-4 pb-12 lg:grid-cols-2 lg:gap-6">
           <CustomTools
             custom={custom}
             onSave={saveTool}
             onRemove={removeTool}
+          />
+          <DataCard
+            canInstall={Boolean(installEvent)}
+            installed={installed}
+            onInstall={install}
+            onDownload={downloadBackup}
+            onRestore={restoreBackup}
           />
         </div>
       </main>

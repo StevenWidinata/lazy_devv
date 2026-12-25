@@ -1,5 +1,14 @@
 import { useState } from "react";
-import { Check, Copy, Pencil, Plus, Star, Trash2, X } from "lucide-react";
+import {
+  Check,
+  Copy,
+  Link2,
+  Pencil,
+  Plus,
+  Star,
+  Trash2,
+  X,
+} from "lucide-react";
 import { hasKeyboard } from "./utils/keys";
 import { humanizeVariable, templateVariables } from "./utils/prompt";
 
@@ -79,6 +88,7 @@ export default function PromptComposer({
   onRemoveEnhancer,
   isSaved,
   onToggleSave,
+  onShare,
 }) {
   const [addingAddOn, setAddingAddOn] = useState(false);
   // Only show the final prompt when it differs from what was typed.
@@ -263,7 +273,7 @@ export default function PromptComposer({
         </div>
       )}
 
-      <div className="mt-4 flex items-center gap-2">
+      <div className="mt-4 flex flex-wrap items-center gap-2">
         <button
           type="button"
           className="btn btn-secondary"
@@ -290,6 +300,16 @@ export default function PromptComposer({
             className={isSaved ? "fill-current" : ""}
           />
           {isSaved ? "Saved" : "Save"}
+        </button>
+        <button
+          type="button"
+          className="btn btn-ghost"
+          onClick={onShare}
+          disabled={!output}
+          title="Copy a link that opens Lazy Dev with this prompt filled in"
+        >
+          <Link2 size={16} strokeWidth={1.5} aria-hidden="true" />
+          Share
         </button>
         <button
           type="button"

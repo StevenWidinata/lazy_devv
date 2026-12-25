@@ -13,3 +13,13 @@ createRoot(document.getElementById("root")).render(
     </ErrorBoundary>
   </StrictMode>,
 );
+
+// Offline support and install. Only in production builds: in development the
+// cached files would hide your changes.
+if (import.meta.env.PROD && "serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("/sw.js").catch(() => {
+      // The app works without it; offline use just isn't available.
+    });
+  });
+}

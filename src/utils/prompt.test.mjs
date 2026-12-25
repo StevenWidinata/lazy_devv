@@ -211,3 +211,71 @@ import { applyOrder, initialOrder, moveWithinGroup } from "./toolPrefs.js";
 }
 console.log("palette + ordering + history: ok");
 console.log("custom tools + library: ok");
+{
+  const { buildShareUrl, createBackup, parseBackup, readSharedPrompt } =
+    await import("./backup.js");
+  const store = {
+    savedPrompts: [{ id: "1", text: "hi" }],
+    theme: "light",
+    junk: 1,
+  };
+  const backup = createBackup(
+    (k) => store[k],
+    new Date("2026-12-25T00:00:00Z"),
+  );
+  assert.deepEqual(backup.data, {
+    savedPrompts: [{ id: "1", text: "hi" }],
+    theme: "light",
+  });
+  assert.equal(backup.exportedAt, "2026-12-25T00:00:00.000Z");
+
+  const parsed = parseBackup(JSON.stringify(backup));
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.summary.savedPrompts, 1);
+  // Wrong types and unknown keys are dropped, not restored.
+  const bad = parseBackup(
+    JSON.stringify({
+      app: "lazy-dev",
+      version: 1,
+      data: { favorites: "x", theme: "neon", evil: [1], history: [] },
+    }),
+  );
+  assert.deepEqual(bad.data, { history: [] });
+  assert.equal(parseBackup("not json").ok, false);
+  assert.equal(
+    parseBackup(JSON.stringify({ app: "other", data: {} })).ok,
+    false,
+  );
+  assert.equal(
+    parseBackup(JSON.stringify({ app: "lazy-dev", version: 2, data: {} })).ok,
+    false,
+  );
+
+  assert.equal(
+    buildShareUrl("https://x.test", "a b&c"),
+    "https://x.test/?prompt=a%20b%26c",
+  );
+  assert.equal(buildShareUrl("https://x.test", "a".repeat(9000)), null);
+  assert.equal(readSharedPrompt("?prompt=a%20b%26c"), "a b&c");
+  assert.equal(readSharedPrompt("?other=1"), null);
+}
+console.log("backup + share: ok");
+{
+  // The CSP allows only scripts from this site, so index.html must not
+  // contain inline scripts: they would be silently blocked in production.
+  const { readFileSync } = await import("node:fs");
+  const html = readFileSync(
+    new URL("../../index.html", import.meta.url),
+    "utf8",
+  );
+  const inline = [...html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>/g)];
+  assert.equal(inline.length, 0, "index.html must not have inline <script>");
+  const vercel = JSON.parse(
+    readFileSync(new URL("../../vercel.json", import.meta.url), "utf8"),
+  );
+  const csp = vercel.headers[0].headers.find(
+    (h) => h.key === "Content-Security-Policy",
+  ).value;
+  assert.match(csp, /script-src 'self';/);
+}
+console.log("csp: ok");
